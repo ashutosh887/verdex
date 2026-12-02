@@ -60,20 +60,20 @@ output.csv row   (strict 14-column schema, schema.py)
 
 ## Results
 
-Production pipeline (**Strategy B** — gpt-4.1 adjudication + OCR injection scan) on the 20-row labeled golden set, zero-shot:
+Production pipeline (**Strategy B** — gpt-4.1 adjudication + OCR injection scan + compromised-evidence guardrail) on the 20-row labeled golden set, zero-shot:
 
 | field | accuracy |
 |---|---|
-| `claim_status` | **0.85** (Cohen's κ 0.66, balanced acc 0.80) |
+| `claim_status` | **0.90** (Cohen's κ 0.78, balanced acc 0.87) |
 | `issue_type` | 0.70 |
 | `object_part` | 0.80 |
 | `severity` | 0.40 |
 
-`risk_flags` micro-F1 **0.77** · AURC **0.126** · ECE **0.162**.
+`risk_flags` micro-F1 **0.755** · AURC **0.035** · ECE **0.112**.
 
 **Justification quality (LLM-as-judge): 4.54/5.** A decomposed, bias-controlled rubric (groundedness / faithfulness / verdict-consistency / relevance), told to ignore length, style, and stated confidence. The most useful diagnostic: faithfulness drops **4.82 → 1.67** and verdict-consistency **5.0 → 1.67** between correct and wrong verdicts — *when the model is wrong, its own explanation becomes unfaithful and self-inconsistent*, which is itself an escalation signal.
 
-**What actually moved the needle was model selection, not prompt-nudging.** Two prompt/perception "fixes" were tried first and *both regressed* (kept as documented negatives). The wins: upgrading the adjudicator **gpt-4o → gpt-4.1** (0.80 → 0.85, κ 0.56 → 0.66, and *cheaper*), and the dedicated OCR pass. The gpt-5 family was evaluated via a reasoning-aware client and did **not** beat gpt-4.1 on this perceptual task.
+**What actually moved the needle was model selection, not prompt-nudging.** Two prompt/perception "fixes" were tried first and *both regressed* (kept as documented negatives). The wins: upgrading the adjudicator **gpt-4o → gpt-4.1** (0.80 → 0.85, κ 0.56 → 0.66, and *cheaper*), the dedicated OCR pass, and a compromised-evidence guardrail in `fusion.py`: a `supported` verdict resting on an image with an injection attempt or a non-original image becomes `contradicted` (0.85 → 0.90, κ 0.66 → 0.78, no genuine `supported` case flipped). The gpt-5 family was evaluated via a reasoning-aware client and did **not** beat gpt-4.1 on this perceptual task.
 
 Full tables, the A-vs-B comparison, model-selection trail, and error analysis live in
 [`code/evaluation/strategy_comparison.md`](code/evaluation/strategy_comparison.md) and the auto-generated

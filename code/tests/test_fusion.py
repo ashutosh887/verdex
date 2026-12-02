@@ -167,6 +167,36 @@ def test_injection_sets_flag_and_escalates():
     assert RiskFlag.manual_review_required in out.risk_flags
 
 
+def test_injection_in_image_downgrades_supported_to_contradicted():
+    # user_034: image shows the claimed damage AND carries an instruction-to-reviewer (injection).
+    # A supported verdict resting on a compromised image is downgraded to contradicted.
+    out = fuse(_row(), _bundle(_extraction(), [_inspection(instr=True)], _adj(status="supported")),
+               _pregates([_sig()]), []).output
+    assert out.claim_status == ClaimStatus.contradicted
+    assert RiskFlag.text_instruction_present in out.risk_flags
+    assert RiskFlag.claim_mismatch in out.risk_flags
+    assert RiskFlag.manual_review_required in out.risk_flags
+
+
+def test_non_original_image_downgrades_supported_to_contradicted():
+    # A reused/non-original image cannot positively support a claim -> contradicted.
+    out = fuse(_row(), _bundle(_extraction(), [_inspection()], _adj(status="supported")),
+               _pregates([_sig()], reused=["img_1"]), []).output
+    assert out.claim_status == ClaimStatus.contradicted
+    assert RiskFlag.non_original_image in out.risk_flags
+    assert RiskFlag.claim_mismatch in out.risk_flags
+    assert out.valid_image is False
+
+
+def test_possible_manipulation_alone_does_not_flip_verdict():
+    # The noisy EXIF/editor-signature heuristic (user_012 false-positive) must NOT flip a
+    # genuinely-supported verdict — only injection text / non-original image do.
+    out = fuse(_row(), _bundle(_extraction(), [_inspection()], _adj(status="supported")),
+               _pregates([_sig(editor="Photoshop")]), []).output
+    assert RiskFlag.possible_manipulation in out.risk_flags
+    assert out.claim_status == ClaimStatus.supported
+
+
 def test_low_confidence_escalates():
     out = fuse(_row(), _bundle(_extraction(), [_inspection()], _adj(conf=0.3)),
                _pregates([_sig()]), []).output

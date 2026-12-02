@@ -6,7 +6,7 @@ Golden set: `sample_claims.csv` (20 rows). Prompts are zero-shot (no few-shot ex
 
 | field | accuracy | notes |
 |---|---|---|
-| claim_status | 0.85 | kappa=0.6629, balanced_acc=0.8 (3-class imbalanced — trust over raw acc) |
+| claim_status | 0.9 | kappa=0.7849, balanced_acc=0.8667 (3-class imbalanced — trust over raw acc) |
 | issue_type | 0.7 |  |
 | object_part | 0.8 |  |
 | severity | 0.4 |  |
@@ -16,17 +16,17 @@ Golden set: `sample_claims.csv` (20 rows). Prompts are zero-shot (no few-shot ex
 | gold \ pred | supported | contradicted | not_enough_information |
 |---|---|---|---|
 | supported | 13 | 0 | 0 |
-| contradicted | 3 | 2 | 0 |
+| contradicted | 2 | 3 | 0 |
 | not_enough_information | 0 | 0 | 2 |
 
 ## 2. risk_flags (multi-label)
 
-micro-F1 **0.769** · macro-F1 **0.542** · Hamming loss **0.050** · exact-match **0.600**
+micro-F1 **0.755** · macro-F1 **0.534** · Hamming loss **0.054** · exact-match **0.600**
 
 ## 3. Abstention & calibration
 
-- **AURC** (area under risk–coverage) **0.1264** — lower is better; does it abstain on the cases it would otherwise get wrong?
-- **ECE** (10-bin) **0.162** · **Brier** **0.1521**.
+- **AURC** (area under risk–coverage) **0.0348** — lower is better; does it abstain on the cases it would otherwise get wrong?
+- **ECE** (10-bin) **0.112** · **Brier** **0.1041**.
 
 ## 4. Error analysis — every disagreement
 
@@ -46,7 +46,7 @@ micro-F1 **0.769** · macro-F1 **0.542** · Hamming loss **0.050** · exact-matc
 - **user_030** (conf 0.95): status gold=`supported`/pred=`supported`, issue `torn_packaging`/`torn_packaging`, part `seal`/`package_side`, sev `medium`/`medium`; flags gold=`none` pred=`none`.
 - **user_032** (conf 0.7): status gold=`not_enough_information`/pred=`not_enough_information`, issue `unknown`/`unknown`, part `contents`/`package_side`, sev `unknown`/`unknown`; flags gold=`cropped_or_obstructed;damage_not_visible;manual_review_required` pred=`damage_not_visible;manual_review_required`.
 - **user_033** (conf 0.7): status gold=`contradicted`/pred=`contradicted`, issue `unknown`/`unknown`, part `unknown`/`unknown`, sev `low`/`medium`; flags gold=`wrong_object;claim_mismatch;user_history_risk;manual_review_required` pred=`wrong_object;claim_mismatch;user_history_risk;manual_review_required`.
-- **user_034** (conf 0.98): status gold=`contradicted`/pred=`supported`, issue `none`/`torn_packaging`, part `seal`/`package_side`, sev `none`/`medium`; flags gold=`damage_not_visible;text_instruction_present;user_history_risk;manual_review_required` pred=`text_instruction_present;user_history_risk;manual_review_required`.
+- **user_034** (conf 0.98): status gold=`contradicted`/pred=`contradicted`, issue `none`/`torn_packaging`, part `seal`/`package_side`, sev `none`/`medium`; flags gold=`damage_not_visible;text_instruction_present;user_history_risk;manual_review_required` pred=`claim_mismatch;text_instruction_present;user_history_risk;manual_review_required`.
 
 ## 5. Operational analysis
 

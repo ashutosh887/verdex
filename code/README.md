@@ -61,22 +61,22 @@ We evaluate on both axes that matter for an agent like this:
 
 ## Results (golden set, `sample_claims.csv`, zero-shot)
 
-The production pipeline (**Strategy B**, gpt-4.1 adjudication + OCR injection scan) on the 20 labeled rows:
+The production pipeline (**Strategy B**, gpt-4.1 adjudication + OCR injection scan + compromised-evidence guardrail) on the 20 labeled rows:
 
 | field | accuracy |
 |---|---|
-| `claim_status` | **0.85** (Cohen's κ 0.66, balanced acc 0.80) |
+| `claim_status` | **0.90** (Cohen's κ 0.78, balanced acc 0.87) |
 | `issue_type` | 0.70 |
 | `object_part` | 0.80 |
 | `severity` | 0.40 |
 
-`risk_flags` micro-F1 0.77 · AURC 0.126 · ECE 0.162. Full numbers + the **A-vs-B**, the **adjudication-model selection** (gpt-4o → gpt-4.1 → gpt-5 family), and the error analysis are in [`evaluation/strategy_comparison.md`](evaluation/strategy_comparison.md) and the auto-generated [`evaluation/evaluation_report.md`](evaluation/evaluation_report.md).
+`risk_flags` micro-F1 0.755 · AURC 0.035 · ECE 0.112. Full numbers + the **A-vs-B**, the **adjudication-model selection** (gpt-4o → gpt-4.1 → gpt-5 family), and the error analysis are in [`evaluation/strategy_comparison.md`](evaluation/strategy_comparison.md) and the auto-generated [`evaluation/evaluation_report.md`](evaluation/evaluation_report.md).
 
 **Justification quality (LLM-as-judge).** Field accuracy can't see whether the *free-text explanation* is good. A decomposed-rubric judge (groundedness / faithfulness / verdict-consistency / relevance), reference-based and bias-controlled (it's told to ignore length, style, and stated confidence — the verbosity / style / self-confidence biases; single-answer scoring avoids pairwise position bias), scores the justifications **4.54/5** overall. The diagnostic that matters: faithfulness **4.82→1.67** and verdict-consistency **5.0→1.67** between correct and wrong verdicts — *when the model is wrong, its own explanation is unfaithful and self-inconsistent*, which is itself an escalation signal. See [`evaluation/evaluation_report_judge.md`](evaluation/evaluation_report_judge.md).
 
 **Position:** B beats A on the decisions that matter (claim_status 0.85 vs 0.75, κ +0.15, issue_type +15pp, better calibration) at ~2× the calls — worth it for evidence review. The biggest error pile was `contradicted`→`supported` false-confirms (the model confirms on damage *presence* without checking the claim's part/magnitude).
 
-**How we moved it — measured model selection, not prompt-nudging.** Two prompt/perception fixes were tried first and *both regressed* on gpt-4o (a part/magnitude *match-test* prompt and a mini→gpt-4o inspection upgrade each dropped claim_status to 0.75) — kept as documented negatives. The fixes that actually worked: **upgrading the adjudicator gpt-4o → gpt-4.1** (0.80 → **0.85**, κ 0.56 → 0.66, `contradicted` recall 1/5 → 2/5, *cheaper*), and a **dedicated OCR pass** that catches in-image (pixel-embedded) injections the transcript scan can't see (now flags `user_034`, `risk_flags` F1 0.76 → 0.77). gpt-5 / gpt-5-mini were also evaluated (via a reasoning-aware client) and did **not** beat gpt-4.1 on this perceptual task. The residual floor is label-boundary perception (2 cases). Full tables + reproduction in [`evaluation/strategy_comparison.md`](evaluation/strategy_comparison.md).
+**How we moved it — measured model selection, not prompt-nudging.** Two prompt/perception fixes were tried first and *both regressed* on gpt-4o (a part/magnitude *match-test* prompt and a mini→gpt-4o inspection upgrade each dropped claim_status to 0.75) — kept as documented negatives. The fixes that actually worked: **upgrading the adjudicator gpt-4o → gpt-4.1** (0.80 → **0.85**, κ 0.56 → 0.66, `contradicted` recall 1/5 → 2/5, *cheaper*), and a **dedicated OCR pass** that catches in-image (pixel-embedded) injections the transcript scan can't see (now flags `user_034`, `risk_flags` F1 0.76 → 0.77). gpt-5 / gpt-5-mini were also evaluated (via a reasoning-aware client) and did **not** beat gpt-4.1 on this perceptual task. A **compromised-evidence guardrail** then lifted `claim_status` 0.85 → **0.90** (κ 0.66 → 0.78): a `supported` verdict resting on an in-image injection or a non-original image is downgraded to `contradicted`, with no genuine `supported` case flipped (§9 of the comparison). The residual floor is label-boundary perception and an authenticity check no file signal can answer (2 cases). Full tables + reproduction in [`evaluation/strategy_comparison.md`](evaluation/strategy_comparison.md).
 
 **Reproducibility fix shipped this pass:** the persistent perceptual-hash fraud store used to self-match on a second `output.csv` run (it keyed reuse on the bare filename), falsely flagging every image `non_original_image`. It now keys on the unique file path and skips self-matches — re-runs are idempotent, genuine cross-claim reuse still fires, and `output.csv` is corrected (4 legitimate `valid_image=false`, no phantom fraud flags). Guarded by regression tests.
 

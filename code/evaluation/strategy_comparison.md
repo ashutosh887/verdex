@@ -70,6 +70,111 @@ A decomposed, bias-controlled rubric (`judge.py`) scores the justifications **4.
 
 Re-generating `output.csv` a second time once flagged **every** image `non_original_image` (→ `valid_image=false` + `manual_review`): the persistent perceptual-hash store keyed reuse on the bare filename and matched each image against its *own* prior-run entry. A cross-case scan confirmed **zero** genuine cross-claim duplicates in the test set — all false flags. Fix: key reuse on the unique file **path** and skip self-matches → re-runs are idempotent, genuine reuse still fires. Corrected `output.csv`: `valid_image=false` 7→**4** (all legitimate). Guarded by two regression tests.
 
+## 8. Severity calibration — why we did NOT ship a deterministic fix (measured negative)
+
+`severity` is the weakest field (acc **0.40**), and the errors are a clean, one-directional
+over-rating (medium→high, low→medium). The tempting fix: post-process severity deterministically
+in `fusion.py`, the same "code decides" move used everywhere else. We **measured two candidate
+rules on the golden set before writing either**, and shipped neither.
+
+| candidate rule | mechanism | result on golden set |
+|---|---|---|
+| **cross-stage min** — trust inspection's `visible_severity` over the adjudicator when it's lower | needs the two stages to disagree | **fixes 0 of 10** over-rated rows |
+| **blanket one-tier down-shift** on supported verdicts | crude global correction | fixes 7, **breaks 6** correct `medium`s → net **+1** |
+
+The cross-stage rule is dead on arrival: in **all 10** over-rated rows the inspection stage and the
+adjudication stage report the *same* severity (e.g. user_001 gold=`medium`, both stages=`high`;
+user_002 gold=`low`, both=`medium`). The stages don't disagree — they share one perceptual bias, so
+there is nothing for `min()` to bite on. The blanket shift nets +1 on 20 rows (noise) and would
+actively hurt the 44-row test set, where genuinely `high` damage exists.
+
+**Root cause (and the honest conclusion):** there is **no signal in the pipeline that separates an
+over-rated `medium→high` from a correct `medium`** — same `claim_status`, same confidence, same
+cross-stage agreement. Tellingly, **zero** `supported` golden cases are gold-severity `high`, yet the
+model emits `high` five times: it compresses the scale upward and nothing downstream can tell which
+`high` is real. Severity over-rating is a **perception limit, not a fusion bug** — so it belongs in a
+perception stage (or a calibration trained on labeled severity data), never in a post-hoc rule. The
+v2 in-prompt rubric already failed (§4, byte-identical/inert). Reproduce the diagnostic offline:
+per-row gold vs adjudication vs inspection severity from the response cache.
+
+**Follow-up measured (2026-06-23): a dedicated severity stage does NOT beat baseline either.** We
+built an isolated single-job severity call per image — per-object cue rubric + an explicit
+*anti-compression forcing function* ("name the most severe damage, then argue why it is NOT one tier
+higher; default to the lower tier when unsure") on `gpt-4o-mini`. Result on the golden set:
+**0.400 → 0.450 (+1 row = noise, $0.07)**. It fixed user_007 (`high→medium`) but broke user_011
+(`medium→high`) and pushed user_002 further over (`medium→high`). The stubborn over-rates — user_001
+(dent), _004 (windshield crack), _009 (screen crack), _018 (glass) — **stayed `high` where gold is
+`medium`**. These are label-boundary calls: a single crack reads as `high` to the model and `medium`
+to the labeler. **Two engineered fixes (deterministic calibration; dedicated cue-anchored stage) both
+fail to beat baseline → severity is at a perception/label-boundary ceiling, robust across model,
+prompt, and architecture.** The only "fix" left (hard-coding "a single crack = medium") memorizes this
+labeler's convention and would not be expected to transfer to the 44-row test set, so we ship nothing.
+Real path if labels were available: calibration trained on a labeled severity set, not prompt/architecture.
+
+## 9. Compromised-evidence guardrail — a SHIPPED win (2026-06-24)
+
+The `claim_status` false-confirms (3/5 contradicted called supported) decompose into: a
+label-boundary call (user_020, faint mark scored no-damage — unfixable without overfitting), an
+undetected non-original image (user_008 — a *detection* gap, not a fusion bug), and an **injection
+attempt** (user_034 — image shows the claimed damage AND carries text aimed at the reviewer). A
+"wrong-part flip" buys 0 here: in all three the inspection's visible part *equals* the claimed part.
+
+But user_034 exposed a real principle: **"images are the only source of truth" should read
+"*trustworthy* images."** An image carrying an injection attempt, or one that is non-original/reused,
+cannot positively *support* a claim — letting a tampered image confirm one is the exact manipulation
+the pipeline exists to resist. New deterministic rule in `fusion.py`: a `supported` verdict resting on
+`text_instruction_present` **or** `non_original_image` is downgraded to `contradicted` (the submission
+itself shows a fraud signal). This is an *image-level* signal, not history, so it is allowed to move
+the verdict (unlike history, which only flags/escalates). It deliberately **excludes** the noisier
+`possible_manipulation` heuristic (EXIF/editor-signature), which false-positives on legitimate claims
+(user_012) — verified it does not flip that case.
+
+| metric | before | after |
+|---|---|---|
+| `claim_status` accuracy | 0.85 | **0.90** |
+| Cohen's κ | 0.663 | **0.785** |
+| balanced accuracy | 0.80 | **0.867** |
+| `contradicted` recall | 2/5 | **3/5** (user_034) |
+| `supported` integrity | 13/13 | **13/13** (no genuine case flipped) |
+| issue_type / object_part / severity | 0.70 / 0.80 / 0.40 | unchanged |
+
+Honest cost: `risk_flags` micro-F1 0.769→0.755 (the flip adds `claim_mismatch` to user_034 where the
+labeler used `damage_not_visible`) — a marginal trade for a correct verdict. **Why this is not
+overfitting** (unlike a severity hack): the trigger is a generalizable adversarial signal, not a
+memorized row — on the hidden test set it defends the whole *class* of "tampered image forces an
+approval." Guarded by three regression tests (`test_injection_in_image_downgrades_...`,
+`test_non_original_image_downgrades_...`, `test_possible_manipulation_alone_does_not_flip_verdict`).
+Remaining false-confirms (user_008 non-original detection, user_020 label-boundary) are a detection
+gap and a labeler-convention call respectively — not deterministic-rule territory.
+
+## 10. The authenticity-detection ceiling — why user_008 is unfixable offline (and the production fix)
+
+The last remaining `claim_status` false-confirm (user_008) is labeled `non_original_image`: the
+submitted photo (a scratched hood) is not the genuine image for the claim (a broken front bumper).
+We investigated whether the *file* betrays this and confirmed it does **not**:
+
+- **No metadata signal** — no EXIF, no editor/Photoshop/GIMP markers, plain JPEG. (Missing EXIF is
+  the norm here — 22/29 images — so it is explicitly *not* treated as a manipulation signal.)
+- **Not a reused image** — pHash against every other image in the dataset: nearest match is >10
+  hamming distance. It is not a duplicate of any known case.
+
+So "is this photo original to *this* claim?" is **unanswerable from the pixels/file alone** — the
+`non_original_image` ground truth derives from external provenance the dataset authors hold, not from
+recoverable in-image evidence. This is a **fundamental limit, not a missing rule**: no deterministic
+fusion change and no prompt can close it. Documenting the boundary is the correct engineering move.
+
+**The production fix (what we'd build with real infrastructure):**
+- **Reverse-image search / perceptual-hash DB** of prior claims + known stock/web imagery → flag a
+  submitted photo that appears elsewhere. This is the high-value fraud check real insurers run.
+- **C2PA / Content Credentials** verification — cryptographically-signed capture provenance; absence
+  or break of the signature chain raises an authenticity flag.
+- **Deeper forensics** — ELA (error-level analysis), sensor/PRNU noise fingerprinting, and
+  cross-image EXIF-consistency within a claim — to catch edited or composited submissions.
+
+All three feed the existing escalation layer and the compromised-evidence guardrail (§9): better
+detection simply makes that deterministic downgrade fire correctly more often. The architecture is
+already shaped for it — this is a detection-capability upgrade, not a redesign.
+
 ## Reproduce
 
 ```

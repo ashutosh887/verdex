@@ -128,6 +128,7 @@ def fuse(
 
     adj: Optional[ClaimAdjudication] = bundle.adjudication
     flip_applied = False
+    compromised_flip = False
 
     if adj is None:
         # No usable images / VLM failed -> safe default. Never auto-decide a blind claim.
@@ -219,6 +220,22 @@ def fuse(
     if RiskFlag.user_history_risk in flags:
         add(RiskFlag.manual_review_required)
 
+    # --- compromised-evidence guardrail: an image carrying an injection attempt, or one that is
+    # non-original/reused, cannot positively SUPPORT a claim — letting a tampered image confirm a
+    # claim is the exact manipulation this pipeline exists to resist. This is an IMAGE-level signal
+    # (text baked into the pixels / a reused file), NOT history, so it is allowed to move the verdict;
+    # it is deterministic so the model cannot talk its way around it. A supported verdict resting on
+    # compromised evidence is downgraded to contradicted (the submission itself shows a fraud signal).
+    # Deliberately excludes the noisier possible_manipulation flag (EXIF/editor-signature heuristic,
+    # which false-positives on legitimate claims). ---
+    if adj is not None and status == ClaimStatus.supported and (
+        RiskFlag.text_instruction_present in flags or RiskFlag.non_original_image in flags
+    ):
+        compromised_flip = True
+        status = ClaimStatus.contradicted
+        evidence_met = True
+        add(RiskFlag.claim_mismatch)
+
     # --- confidence-gated escalation: route the hardest cases, never auto-decide them. ---
     escalation_reasons = []
     if adj is None:
@@ -265,6 +282,7 @@ def fuse(
         "adjudication_confidence": confidence,
         "valid_image_basis": "deterministic(authentic+quality)",
         "wrong_object_flip": flip_applied,
+        "compromised_evidence_flip": compromised_flip,
         "escalation_reasons": escalation_reasons,
         "history_flags_in": list(history_flags),
     }
