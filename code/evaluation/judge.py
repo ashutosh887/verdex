@@ -4,7 +4,7 @@ This is the one quality axis the field-accuracy metrics can't see: *is the justi
 image-grounded explanation* — not just whether the verdict label matched. We score it with a
 decomposed rubric and explicitly control for the well-known judge biases.
 
-Design choices (each is a defensible interview point):
+Design choices:
 - **Reference-based, single-answer rubric** (not pairwise A/B). Pairwise judging has a documented
   *position bias*; scoring one answer against an expert reference sidesteps it entirely.
 - **Decomposed rubric** (groundedness / faithfulness / verdict-consistency / relevance) rather than
